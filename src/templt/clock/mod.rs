@@ -11,6 +11,7 @@ pub struct ClockInstance {
     pub id: u32,
     pub template: ClockTemplate,
 }
+
 impl ClockInstance {
     pub fn new(id: u32, template: ClockTemplate) -> Self {
         Self {
@@ -18,7 +19,10 @@ impl ClockInstance {
             template,
         }
     }
+
+    pub fn set_template(&mut self, template: ClockTemplate) {
+        self.template = template;
+    }
 }
-pub fn set_template(&mut self, template: ClockTemplate) {
-    self.template = template;
-}
+
+pub mod view;
