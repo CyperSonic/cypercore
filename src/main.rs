@@ -1,3 +1,4 @@
+mod templt;
 use gtk4::prelude::*;
 use gtk4::{Application, ApplicationWindow, Label};
 
