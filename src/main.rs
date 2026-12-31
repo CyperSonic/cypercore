@@ -1,5 +1,10 @@
 
+mod config;
+mod interaction;
 mod templt;
+
+use config::{WidgetConfig, WidgetPosition};
+use interaction::drag::enable_dragging;
 
 use gtk4::gdk::Display;
 use gtk4::prelude::*;
@@ -16,17 +21,14 @@ use templt::clock::view::create_clock_view;
 use templt::clock::{ClockInstance, ClockTemplate};
 
 fn main() {
-    // Create the GTK application.
     let app = Application::builder()
         .application_id("com.desktopwidgets.app")
         .build();
 
-    // Load CSS when the application starts.
     app.connect_startup(|_| {
         load_css();
     });
 
-    // Create the desktop clock.
     app.connect_activate(|app| {
         let clock = ClockInstance::new(
             1,
@@ -35,47 +37,81 @@ fn main() {
 
         let clock_view = create_clock_view(&clock);
 
-        // Create the GTK window.
         let window = ApplicationWindow::builder()
             .application(app)
             .title("Desktop Widgets")
-            .default_width(240)
-            .default_height(100)
+            .default_width(320)
+            .default_height(160)
             .decorated(false)
             .resizable(false)
             .child(&clock_view)
             .build();
 
-        // Apply the desktop widget CSS class.
         window.add_css_class("desktop-widget");
 
-        // Initialise Wayland Layer Shell.
         window.init_layer_shell();
-
-        // Place the widget above the desktop background.
         window.set_layer(Layer::Bottom);
 
-        // Anchor the widget to the top-left.
-        window.set_anchor(Edge::Top, true);
-        window.set_anchor(Edge::Left, true);
+        let config = WidgetConfig::new();
 
-        // Set margins.
-        window.set_margin(Edge::Top, 30);
-        window.set_margin(Edge::Left, 30);
+        configure_position(&window, &config);
 
-        // Configure keyboard and desktop space.
+        enable_dragging(
+            &window,
+            &clock_view,
+            config.position,
+            config.margin_x,
+            config.margin_y,
+        );
+
         window.set_keyboard_mode(KeyboardMode::None);
         window.set_exclusive_zone(0);
 
-        // Display the widget.
         window.present();
     });
 
-    // Start GTK's event loop.
     app.run();
 }
 
-// Load the GTK4 CSS stylesheet.
+fn configure_position(
+    window: &ApplicationWindow,
+    config: &WidgetConfig,
+) {
+    match config.position {
+        WidgetPosition::TopLeft => {
+            window.set_anchor(Edge::Top, true);
+            window.set_anchor(Edge::Left, true);
+
+            window.set_margin(Edge::Top, config.margin_y);
+            window.set_margin(Edge::Left, config.margin_x);
+        }
+
+        WidgetPosition::TopRight => {
+            window.set_anchor(Edge::Top, true);
+            window.set_anchor(Edge::Right, true);
+
+            window.set_margin(Edge::Top, config.margin_y);
+            window.set_margin(Edge::Right, config.margin_x);
+        }
+
+        WidgetPosition::BottomLeft => {
+            window.set_anchor(Edge::Bottom, true);
+            window.set_anchor(Edge::Left, true);
+
+            window.set_margin(Edge::Bottom, config.margin_y);
+            window.set_margin(Edge::Left, config.margin_x);
+        }
+
+        WidgetPosition::BottomRight => {
+            window.set_anchor(Edge::Bottom, true);
+            window.set_anchor(Edge::Right, true);
+
+            window.set_margin(Edge::Bottom, config.margin_y);
+            window.set_margin(Edge::Right, config.margin_x);
+        }
+    }
+}
+
 fn load_css() {
     let provider = CssProvider::new();
 
