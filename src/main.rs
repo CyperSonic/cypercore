@@ -1,6 +1,9 @@
 mod templt;
+
 use gtk4::prelude::*;
-use gtk4::{Application, ApplicationWindow, Label};
+use gtk4::{Application, ApplicationWindow};
+
+use templt::clock::view::create_clock_view;
 
 fn main() {
     let app = Application::builder()
@@ -8,14 +11,14 @@ fn main() {
         .build();
 
     app.connect_activate(|app| {
-        let label = Label::new(Some("Desktop Widgets"));
+        let clock_view = create_clock_view();
 
         let window = ApplicationWindow::builder()
             .application(app)
             .title("Desktop Widgets")
             .default_width(600)
             .default_height(400)
-            .child(&label)
+            .child(&clock_view)
             .build();
 
         window.present();
