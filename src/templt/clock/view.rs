@@ -6,12 +6,19 @@ use std::time::Duration;
 
 pub fn create_clock_view() -> GtkBox {
     let clock_label = Label::new(None);
+    clock_label.set_halign(gtk4::Align::Center);
+    clock_label.set_valign(gtk4::Align::Center);
+
+    clock_label.set_hexpand(true);
+    clock_label.set_vexpand(true);
 
     clock_label.set_text(
         &Local::now().format("%H:%M:%S").to_string()
     );
 
     let container = GtkBox::new(Orientation::Vertical, 0);
+    container.set_hexpand(true);
+    container.set_vexpand(true);
 
     container.append(&clock_label);
 
