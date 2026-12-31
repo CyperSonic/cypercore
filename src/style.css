@@ -1,0 +1,19 @@
+window.desktop-widget {
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    border: none;
+}
+
+.clock-container {
+    background-color: transparent;
+    background-image: none;
+}
+
+.clock-label {
+    background-color: transparent;
+    color: #ffffff;
+    font-family: monospace;
+    font-size: 22px;
+    font-weight: 500;
+}
