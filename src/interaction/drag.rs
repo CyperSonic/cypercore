@@ -1,106 +1,104 @@
-
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{ApplicationWindow, Box as GtkBox, GestureDrag};
+use gtk4::{Box as GtkBox, EventSequenceState, Fixed, GestureDrag, PickFlags};
 
-use gtk4_layer_shell::{Edge, LayerShell};
-
-use crate::config::WidgetPosition;
-
+/// Make `widget` draggable inside `fixed`.
+/// `on_grab()` runs when a drag starts.
+/// `on_drop(x, y)` runs once after each drag with the final position.
 pub fn enable_dragging(
-    window: &ApplicationWindow,
+    fixed: &Fixed,
     widget: &GtkBox,
-    position: WidgetPosition,
-    _margin_x: i32,
-    _margin_y: i32,
+    on_grab: impl Fn() + 'static,
+    on_drop: impl Fn(f64, f64) + 'static,
 ) {
-    let start_x = Rc::new(Cell::new(0));
-    let start_y = Rc::new(Cell::new(0));
+    // Where the widget was when the drag began.
+    // `None` means we are not dragging it.
+    let origin: Rc<Cell<Option<(f64, f64)>>> = Rc::new(Cell::new(None));
 
+    // Where we last moved it. GTK applies a move at the next layout,
+    // so we remember the value instead of asking GTK straight away.
+    let latest = Rc::new(Cell::new((0.0, 0.0)));
+
+    // By default this gesture listens to the primary (left) button.
     let gesture = GestureDrag::new();
 
-    let (horizontal_edge, vertical_edge) = match position {
-        WidgetPosition::TopLeft => (Edge::Left, Edge::Top),
-        WidgetPosition::TopRight => (Edge::Right, Edge::Top),
-        WidgetPosition::BottomLeft => (Edge::Left, Edge::Bottom),
-        WidgetPosition::BottomRight => (Edge::Right, Edge::Bottom),
-    };
-
-    let horizontal_direction = match position {
-        WidgetPosition::TopRight | WidgetPosition::BottomRight => -1.0,
-        _ => 1.0,
-    };
-
-    let vertical_direction = match position {
-        WidgetPosition::BottomLeft | WidgetPosition::BottomRight => -1.0,
-        _ => 1.0,
-    };
-
-    // Capture starting margins.
-    let window_begin = window.clone();
-    let start_x_begin = start_x.clone();
-    let start_y_begin = start_y.clone();
     let widget_begin = widget.clone();
+    let origin_begin = origin.clone();
+    let latest_begin = latest.clone();
 
-    gesture.connect_drag_begin(move |_, _, _| {
-        start_x_begin.set(window_begin.margin(horizontal_edge));
-        start_y_begin.set(window_begin.margin(vertical_edge));
+    gesture.connect_drag_begin(move |gesture, press_x, press_y| {
+        let Some(fixed) = gesture.widget().and_downcast::<Fixed>() else {
+            return;
+        };
 
+        // Which widget is under the pointer?
+        let hit = fixed.pick(press_x, press_y, PickFlags::DEFAULT);
+
+        // Accept the clock itself or anything inside it (the label).
+        let on_widget = hit.is_some_and(|hit| {
+            &hit == widget_begin.upcast_ref::<gtk4::Widget>()
+                || hit.is_ancestor(&widget_begin)
+        });
+
+        if !on_widget {
+            gesture.set_state(EventSequenceState::Denied);
+            return;
+        }
+
+        // The outer top-left corner, including padding and border.
+        // (`child_position` would give the inner content corner.)
+        let Some(bounds) = widget_begin.compute_bounds(&fixed) else {
+            return;
+        };
+        let start = (f64::from(bounds.x()), f64::from(bounds.y()));
+
+        gesture.set_state(EventSequenceState::Claimed);
+
+        origin_begin.set(Some(start));
+        latest_begin.set(start);
         widget_begin.add_css_class("dragging");
+        on_grab();
     });
 
-    // Direct position updates.
-    let window_update = window.clone();
-    let start_x_update = start_x.clone();
-    let start_y_update = start_y.clone();
+    let widget_update = widget.clone();
+    let origin_update = origin.clone();
+    let latest_update = latest.clone();
 
-    gesture.connect_drag_update(move |_, offset_x, offset_y| {
-        let new_x = (
-            start_x_update.get() as f64
-                + offset_x * horizontal_direction
-        )
-        .round()
-        .max(0.0) as i32;
+    gesture.connect_drag_update(move |gesture, offset_x, offset_y| {
+        let Some((x, y)) = origin_update.get() else {
+            return;
+        };
+        let Some(fixed) = gesture.widget().and_downcast::<Fixed>() else {
+            return;
+        };
 
-        let new_y = (
-            start_y_update.get() as f64
-                + offset_y * vertical_direction
-        )
-        .round()
-        .max(0.0) as i32;
+        // The furthest the widget can go while staying fully on screen.
+        let Some(bounds) = widget_update.compute_bounds(&fixed) else {
+            return;
+        };
+        let max_x = (f64::from(fixed.width()) - f64::from(bounds.width())).max(0.0);
+        let max_y = (f64::from(fixed.height()) - f64::from(bounds.height())).max(0.0);
 
-        window_update.set_margin(horizontal_edge, new_x);
-        window_update.set_margin(vertical_edge, new_y);
+        let new_x = (x + offset_x).clamp(0.0, max_x);
+        let new_y = (y + offset_y).clamp(0.0, max_y);
+
+        fixed.move_(&widget_update, new_x, new_y);
+        latest_update.set((new_x, new_y));
     });
 
-    // Apply final position on release.
-    let window_end = window.clone();
-    let start_x_end = start_x.clone();
-    let start_y_end = start_y.clone();
     let widget_end = widget.clone();
 
-    gesture.connect_drag_end(move |_, offset_x, offset_y| {
-        let final_x = (
-            start_x_end.get() as f64
-                + offset_x * horizontal_direction
-        )
-        .round()
-        .max(0.0) as i32;
-
-        let final_y = (
-            start_y_end.get() as f64
-                + offset_y * vertical_direction
-        )
-        .round()
-        .max(0.0) as i32;
-
-        window_end.set_margin(horizontal_edge, final_x);
-        window_end.set_margin(vertical_edge, final_y);
-
-        widget_end.remove_css_class("dragging");
+    gesture.connect_drag_end(move |_, _, _| {
+        // `take` resets to `None` and tells us whether a drag was active.
+        if origin.take().is_some() {
+            widget_end.remove_css_class("dragging");
+            let (x, y) = latest.get();
+            on_drop(x, y);
+        }
     });
 
-    widget.add_controller(gesture);
+    // Attach to the stationary parent, not the moving child.
+    fixed.add_controller(gesture);
 }
