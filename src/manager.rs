@@ -48,14 +48,7 @@ impl WidgetManager {
             manager.create(config);
         }
 
-        // Wait for the first layout, then place everything.
-        fixed.add_tick_callback(move |_, _| {
-            if manager.place_all() {
-                ControlFlow::Break
-            } else {
-                ControlFlow::Continue
-            }
-        });
+        manager.place_when_ready();
     }
 
     /// Make the view for one widget and connect dragging and its menu.
@@ -93,8 +86,13 @@ impl WidgetManager {
         let settings = self.settings.borrow();
         let locked = settings.widgets.iter().any(|w| w.id == id && w.locked);
         let only_one = settings.widgets.len() == 1;
+        let digital = settings
+            .widgets
+            .iter()
+            .any(|w| w.id == id && w.template == ClockTemplate::Digital);
 
         let lock = self.clone();
+        let style = self.clone();
         let add = self.clone();
         let remove = self.clone();
 
@@ -103,6 +101,11 @@ impl WidgetManager {
                 label: if locked { "Unlock" } else { "Lock" },
                 enabled: true,
                 action: Box::new(move || lock.toggle_lock(id)),
+            },
+            MenuItem {
+                label: if digital { "Switch to analog" } else { "Switch to digital" },
+                enabled: !locked,
+                action: Box::new(move || style.toggle_style(id)),
             },
             MenuItem {
                 label: "Add clock",
@@ -186,7 +189,11 @@ impl WidgetManager {
 
         self.create(&config);
 
-        // The new view has no size until the next layout.
+        self.place_when_ready();
+    }
+
+    /// New views have no size until GTK lays them out, so wait for that.
+    fn place_when_ready(self: &Rc<Self>) {
         let manager = self.clone();
         self.fixed.add_tick_callback(move |_, _| {
             if manager.place_all() {
@@ -197,7 +204,29 @@ impl WidgetManager {
         });
     }
 
-    fn remove(&self, id: u32) {
+    /// Switch between digital and analog by rebuilding the view.
+    fn toggle_style(self: &Rc<Self>, id: u32) {
+        let config = {
+            let mut settings = self.settings.borrow_mut();
+            let Some(config) = settings.widgets.iter_mut().find(|w| w.id == id) else {
+                return;
+            };
+            config.template = match config.template {
+                ClockTemplate::Digital => ClockTemplate::Analog,
+                _ => ClockTemplate::Digital,
+            };
+            let config = config.clone();
+            Self::save(&settings);
+            config
+        };
+
+        self.detach(id);
+        self.create(&config);
+        self.place_when_ready();
+    }
+
+    /// Take one widget off the screen, leaving its settings alone.
+    fn detach(&self, id: u32) {
         let removed = {
             let mut widgets = self.widgets.borrow_mut();
             let Some(index) = widgets.iter().position(|w| w.id == id) else {
@@ -208,6 +237,10 @@ impl WidgetManager {
 
         self.fixed.remove_controller(&removed.drag);
         self.fixed.remove(&removed.view);
+    }
+
+    fn remove(&self, id: u32) {
+        self.detach(id);
         self.update_input_region();
 
         let mut settings = self.settings.borrow_mut();
