@@ -1,9 +1,10 @@
 mod config;
 mod desktop;
 mod interaction;
+mod storage;
 mod templt;
 
-use config::{WidgetConfig, WidgetPosition};
+use config::WidgetConfig;
 use interaction::drag::enable_dragging;
 
 use gtk4::gdk::Display;
@@ -58,6 +59,7 @@ fn main() {
 
         let window_grab = window.clone();
         let window_drop = window.clone();
+        let fixed_drop = fixed.clone();
         let clock_drop = clock_view.clone();
 
         enable_dragging(
@@ -65,13 +67,16 @@ fn main() {
             &clock_view,
             // On grab: take input from the whole screen.
             move || desktop::accept_input_everywhere(&window_grab),
-            // On drop: shrink back to the clock's new rectangle.
-            move |x, y| desktop::set_input_region(&window_drop, &clock_drop, x, y),
+            // On drop: shrink the input region, then remember the position.
+            move |x, y| {
+                desktop::set_input_region(&window_drop, &clock_drop, x, y);
+                save_position(&fixed_drop, &clock_drop, x, y);
+            },
         );
 
         window.present();
 
-        place_when_ready(&window, &fixed, &clock_view, WidgetConfig::new());
+        place_when_ready(&window, &fixed, &clock_view, storage::load());
     });
 
     app.run();
@@ -98,11 +103,8 @@ fn place_when_ready(
             return ControlFlow::Continue;
         }
 
-        let (x, y) = initial_position(
-            &config,
-            f64::from(fixed.width()) - f64::from(bounds.width()),
-            f64::from(fixed.height()) - f64::from(bounds.height()),
-        );
+        let (free_x, free_y) = free_space(fixed, &bounds);
+        let (x, y) = config.coordinates(free_x, free_y);
 
         fixed.move_(&widget, x, y);
         desktop::set_input_region(&window, &widget, x, y);
@@ -111,16 +113,26 @@ fn place_when_ready(
     });
 }
 
-/// `free_x` and `free_y` are the screen size minus the widget size.
-fn initial_position(config: &WidgetConfig, free_x: f64, free_y: f64) -> (f64, f64) {
-    let margin_x = f64::from(config.margin_x);
-    let margin_y = f64::from(config.margin_y);
+/// The screen size minus the widget size.
+fn free_space(fixed: &Fixed, bounds: &gtk4::graphene::Rect) -> (f64, f64) {
+    (
+        f64::from(fixed.width()) - f64::from(bounds.width()),
+        f64::from(fixed.height()) - f64::from(bounds.height()),
+    )
+}
 
-    match config.position {
-        WidgetPosition::TopLeft => (margin_x, margin_y),
-        WidgetPosition::TopRight => (free_x - margin_x, margin_y),
-        WidgetPosition::BottomLeft => (margin_x, free_y - margin_y),
-        WidgetPosition::BottomRight => (free_x - margin_x, free_y - margin_y),
+fn save_position(fixed: &Fixed, widget: &gtk4::Box, x: f64, y: f64) {
+    // Only the size is used here, so ask for the widget's own bounds.
+    let Some(bounds) = widget.compute_bounds(widget) else {
+        return;
+    };
+
+    let (free_x, free_y) = free_space(fixed, &bounds);
+    let config = WidgetConfig::from_coordinates(x, y, free_x, free_y);
+
+    // A failed save should be reported, not crash the app.
+    if let Err(error) = storage::save(&config) {
+        eprintln!("Could not save the position: {error}");
     }
 }
 
