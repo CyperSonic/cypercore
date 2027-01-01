@@ -31,22 +31,11 @@ pub fn accept_input_everywhere(window: &ApplicationWindow) {
     }
 }
 
-/// Accept the pointer only over the rectangle at (x, y) with `widget`'s size.
+/// Accept the pointer only over these rectangles (one per widget).
 /// Clicks everywhere else pass through to whatever is underneath.
-pub fn set_input_region(window: &ApplicationWindow, widget: &gtk4::Box, x: f64, y: f64) {
-    // No surface before the window is realized, and no bounds before layout.
-    let (Some(surface), Some(bounds)) = (window.surface(), widget.compute_bounds(widget)) else {
-        return;
-    };
-
-    // Bounds give the full size, including padding and border.
-    let rect = cairo::RectangleInt::new(
-        x.floor() as i32,
-        y.floor() as i32,
-        bounds.width().ceil() as i32,
-        bounds.height().ceil() as i32,
-    );
-
-    let region = cairo::Region::create_rectangle(&rect);
-    surface.set_input_region(Some(&region));
+pub fn set_input_region(window: &ApplicationWindow, rects: &[cairo::RectangleInt]) {
+    if let Some(surface) = window.surface() {
+        let region = cairo::Region::create_rectangles(rects);
+        surface.set_input_region(Some(&region));
+    }
 }

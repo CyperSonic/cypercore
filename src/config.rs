@@ -1,4 +1,8 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
+
+use crate::templt::clock::ClockTemplate;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WidgetPosition {
@@ -9,22 +13,70 @@ pub enum WidgetPosition {
 }
 
 /// Where a widget sits: a screen corner plus the distance from it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WidgetConfig {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placement {
     pub position: WidgetPosition,
     pub margin_x: i32,
     pub margin_y: i32,
 }
 
-impl WidgetConfig {
-    pub fn new() -> Self {
-        Self {
-            position: WidgetPosition::TopLeft,
+/// Everything we remember about one widget.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WidgetConfig {
+    pub id: u32,
+    pub template: ClockTemplate,
+    // `flatten` writes these fields directly into the widget's table.
+    #[serde(flatten)]
+    pub placement: Placement,
+}
+
+/// The whole settings file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    pub widgets: Vec<WidgetConfig>,
+}
+
+impl Settings {
+    /// Start from one placement: clock 1 there, clock 2 at the top right.
+    pub fn with_first(placement: Placement) -> Self {
+        let second = Placement {
+            position: WidgetPosition::TopRight,
             margin_x: 30,
             margin_y: 30,
+        };
+
+        Self {
+            widgets: vec![
+                WidgetConfig { id: 1, template: ClockTemplate::Digital, placement },
+                WidgetConfig { id: 2, template: ClockTemplate::Digital, placement: second },
+            ],
         }
     }
 
+    /// IDs must be unique, because saving finds a widget by its ID.
+    pub fn remove_duplicate_ids(&mut self) {
+        let mut seen = HashSet::new();
+        self.widgets.retain(|widget| {
+            let new = seen.insert(widget.id);
+            if !new {
+                eprintln!("Ignoring a second widget with id {}", widget.id);
+            }
+            new
+        });
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self::with_first(Placement {
+            position: WidgetPosition::TopLeft,
+            margin_x: 30,
+            margin_y: 30,
+        })
+    }
+}
+
+impl Placement {
     /// Saved placement -> top-left coordinates on this screen.
     /// `free_x` and `free_y` are the screen size minus the widget size.
     pub fn coordinates(&self, free_x: f64, free_y: f64) -> (f64, f64) {
@@ -75,7 +127,7 @@ mod tests {
     #[test]
     fn save_then_restore_gives_the_same_point() {
         for (x, y) in [(0.0, 0.0), (1500.0, 40.0), (25.0, 800.0), (1400.0, 850.0)] {
-            let saved = WidgetConfig::from_coordinates(x, y, 1572.0, 892.0);
+            let saved = Placement::from_coordinates(x, y, 1572.0, 892.0);
             assert_eq!(saved.coordinates(1572.0, 892.0), (x, y));
         }
     }
