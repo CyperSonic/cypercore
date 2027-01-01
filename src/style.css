@@ -37,3 +37,7 @@ window.desktop-widget {
     transition: none;
     animation: none;
 }
+
+.clock-container.locked {
+    border: 2px solid rgba(255, 255, 255, 0.2);
+}

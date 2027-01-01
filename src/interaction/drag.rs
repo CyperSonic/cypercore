@@ -5,14 +5,15 @@ use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, EventSequenceState, Fixed, GestureDrag, PickFlags};
 
 /// Make `widget` draggable inside `fixed`.
-/// `on_grab()` runs when a drag starts.
+/// `on_grab()` runs when a drag starts; return `false` to refuse it.
 /// `on_drop(x, y)` runs once after each drag with the final position.
+/// The returned gesture lets the caller remove dragging later.
 pub fn enable_dragging(
     fixed: &Fixed,
     widget: &GtkBox,
-    on_grab: impl Fn() + 'static,
+    on_grab: impl Fn() -> bool + 'static,
     on_drop: impl Fn(f64, f64) + 'static,
-) {
+) -> GestureDrag {
     // Where the widget was when the drag began.
     // `None` means we are not dragging it.
     let origin: Rc<Cell<Option<(f64, f64)>>> = Rc::new(Cell::new(None));
@@ -54,12 +55,17 @@ pub fn enable_dragging(
         };
         let start = (f64::from(bounds.x()), f64::from(bounds.y()));
 
+        // A locked widget refuses the drag.
+        if !on_grab() {
+            gesture.set_state(EventSequenceState::Denied);
+            return;
+        }
+
         gesture.set_state(EventSequenceState::Claimed);
 
         origin_begin.set(Some(start));
         latest_begin.set(start);
         widget_begin.add_css_class("dragging");
-        on_grab();
     });
 
     let widget_update = widget.clone();
@@ -100,5 +106,6 @@ pub fn enable_dragging(
     });
 
     // Attach to the stationary parent, not the moving child.
-    fixed.add_controller(gesture);
+    fixed.add_controller(gesture.clone());
+    gesture
 }

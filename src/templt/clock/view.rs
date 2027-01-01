@@ -29,7 +29,8 @@ pub fn create_clock_view(clock: &ClockInstance) -> GtkBox {
                 &Local::now().format("%H:%M:%S").to_string()
             );
 
-            let label = clock_label.clone();
+            // A weak reference does not keep a removed clock alive.
+            let label = clock_label.downgrade();
 
             glib::timeout_add_local(
                 Duration::from_secs(1),
@@ -37,6 +38,11 @@ pub fn create_clock_view(clock: &ClockInstance) -> GtkBox {
                     let current_time = Local::now()
                         .format("%H:%M:%S")
                         .to_string();
+
+                    // The clock was removed: stop this timer.
+                    let Some(label) = label.upgrade() else {
+                        return ControlFlow::Break;
+                    };
 
                     label.set_text(&current_time);
 

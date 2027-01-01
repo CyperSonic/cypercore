@@ -44,6 +44,10 @@ pub fn load() -> Settings {
     match parse(&text) {
         Ok(mut settings) => {
             settings.remove_duplicate_ids();
+            // With no widgets there would be nothing to right-click.
+            if settings.widgets.is_empty() {
+                return Settings::default();
+            }
             settings
         }
         Err(error) => {

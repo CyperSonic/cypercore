@@ -4,14 +4,15 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{cairo, glib::ControlFlow, ApplicationWindow, Box as GtkBox, Fixed};
+use gtk4::{cairo, glib::ControlFlow, ApplicationWindow, Box as GtkBox, Fixed, GestureDrag};
 
-use crate::config::{Placement, Settings};
+use crate::config::{Placement, Settings, WidgetConfig};
 use crate::desktop;
+use crate::interaction::context_menu::{enable_context_menu, MenuItem};
 use crate::interaction::drag::enable_dragging;
 use crate::storage;
 use crate::templt::clock::view::create_clock_view;
-use crate::templt::clock::ClockInstance;
+use crate::templt::clock::{ClockInstance, ClockTemplate};
 
 /// One widget that is on screen.
 struct ActiveWidget {
@@ -19,49 +20,32 @@ struct ActiveWidget {
     view: GtkBox,
     // Top-left corner. We store it because GTK applies a move later.
     position: Cell<(f64, f64)>,
+    // Kept so the drag gesture can be removed with the widget.
+    drag: GestureDrag,
 }
 
 pub struct WidgetManager {
     window: ApplicationWindow,
     fixed: Fixed,
-    widgets: Vec<ActiveWidget>,
-    // `RefCell` lets us change the settings through a shared `Rc`.
+    // `RefCell` lets us change these through a shared `Rc`.
+    widgets: RefCell<Vec<ActiveWidget>>,
     settings: RefCell<Settings>,
 }
 
 impl WidgetManager {
     /// Build every widget listed in the settings.
     pub fn start(window: &ApplicationWindow, fixed: &Fixed, settings: Settings) {
-        let widgets = settings
-            .widgets
-            .iter()
-            .map(|config| {
-                let clock = ClockInstance::new(config.id, config.template);
-                let view = create_clock_view(&clock);
-                fixed.put(&view, 0.0, 0.0);
-
-                ActiveWidget { id: config.id, view, position: Cell::new((0.0, 0.0)) }
-            })
-            .collect();
-
-        // `Rc` lets every drag closure share the one manager.
+        // `Rc` lets every closure share the one manager.
         let manager = Rc::new(Self {
             window: window.clone(),
             fixed: fixed.clone(),
-            widgets,
+            widgets: RefCell::new(Vec::new()),
             settings: RefCell::new(settings),
         });
 
-        for (index, widget) in manager.widgets.iter().enumerate() {
-            let on_grab = manager.clone();
-            let on_drop = manager.clone();
-
-            enable_dragging(
-                fixed,
-                &widget.view,
-                move || desktop::accept_input_everywhere(&on_grab.window),
-                move |x, y| on_drop.dropped(index, x, y),
-            );
+        let configs = manager.settings.borrow().widgets.clone();
+        for config in &configs {
+            manager.create(config);
         }
 
         // Wait for the first layout, then place everything.
@@ -74,10 +58,177 @@ impl WidgetManager {
         });
     }
 
+    /// Make the view for one widget and connect dragging and its menu.
+    fn create(self: &Rc<Self>, config: &WidgetConfig) {
+        let clock = ClockInstance::new(config.id, config.template);
+        let view = create_clock_view(&clock);
+        if config.locked {
+            view.add_css_class("locked");
+        }
+        self.fixed.put(&view, 0.0, 0.0);
+
+        let id = config.id;
+        let on_grab = self.clone();
+        let on_drop = self.clone();
+
+        let drag = enable_dragging(
+            &self.fixed,
+            &view,
+            move || on_grab.grab(id),
+            move |x, y| on_drop.dropped(id, x, y),
+        );
+
+        let menu = self.clone();
+        enable_context_menu(&view, move || menu.menu_items(id));
+
+        self.widgets.borrow_mut().push(ActiveWidget {
+            id,
+            view,
+            position: Cell::new((0.0, 0.0)),
+            drag,
+        });
+    }
+
+    fn menu_items(self: &Rc<Self>, id: u32) -> Vec<MenuItem> {
+        let settings = self.settings.borrow();
+        let locked = settings.widgets.iter().any(|w| w.id == id && w.locked);
+        let only_one = settings.widgets.len() == 1;
+
+        let lock = self.clone();
+        let add = self.clone();
+        let remove = self.clone();
+
+        vec![
+            MenuItem {
+                label: if locked { "Unlock" } else { "Lock" },
+                enabled: true,
+                action: Box::new(move || lock.toggle_lock(id)),
+            },
+            MenuItem {
+                label: "Add clock",
+                enabled: true,
+                action: Box::new(move || add.add_clock(id)),
+            },
+            MenuItem {
+                label: "Remove",
+                // Keep one, otherwise there is nothing left to right-click.
+                enabled: !only_one && !locked,
+                action: Box::new(move || remove.remove(id)),
+            },
+        ]
+    }
+
+    /// Returns whether this widget may be dragged now.
+    fn grab(&self, id: u32) -> bool {
+        let locked = self
+            .settings
+            .borrow()
+            .widgets
+            .iter()
+            .any(|w| w.id == id && w.locked);
+
+        if !locked {
+            desktop::accept_input_everywhere(&self.window);
+        }
+        !locked
+    }
+
+    fn toggle_lock(&self, id: u32) {
+        let mut settings = self.settings.borrow_mut();
+        let Some(config) = settings.widgets.iter_mut().find(|w| w.id == id) else {
+            return;
+        };
+        config.locked = !config.locked;
+
+        if let Some(widget) = self.widgets.borrow().iter().find(|w| w.id == id) {
+            if config.locked {
+                widget.view.add_css_class("locked");
+            } else {
+                widget.view.remove_css_class("locked");
+            }
+        }
+
+        Self::save(&settings);
+    }
+
+    /// Add a clock a little below and to the right of clock `near`.
+    fn add_clock(self: &Rc<Self>, near: u32) {
+        let Some((x, y, free_x, free_y)) = self
+            .widgets
+            .borrow()
+            .iter()
+            .find(|w| w.id == near)
+            .map(|w| {
+                let (x, y) = w.position.get();
+                let (free_x, free_y) = self.free_space(&w.view);
+                (x, y, free_x, free_y)
+            })
+        else {
+            return;
+        };
+
+        let x = (x + 40.0).min(free_x.max(0.0));
+        let y = (y + 40.0).min(free_y.max(0.0));
+
+        let config = {
+            let mut settings = self.settings.borrow_mut();
+            let id = settings.widgets.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+            let config = WidgetConfig {
+                id,
+                template: ClockTemplate::Digital,
+                locked: false,
+                placement: Placement::from_coordinates(x, y, free_x, free_y),
+            };
+            settings.widgets.push(config.clone());
+            Self::save(&settings);
+            config
+        };
+
+        self.create(&config);
+
+        // The new view has no size until the next layout.
+        let manager = self.clone();
+        self.fixed.add_tick_callback(move |_, _| {
+            if manager.place_all() {
+                ControlFlow::Break
+            } else {
+                ControlFlow::Continue
+            }
+        });
+    }
+
+    fn remove(&self, id: u32) {
+        let removed = {
+            let mut widgets = self.widgets.borrow_mut();
+            let Some(index) = widgets.iter().position(|w| w.id == id) else {
+                return;
+            };
+            widgets.remove(index)
+        };
+
+        self.fixed.remove_controller(&removed.drag);
+        self.fixed.remove(&removed.view);
+        self.update_input_region();
+
+        let mut settings = self.settings.borrow_mut();
+        settings.widgets.retain(|w| w.id != id);
+        Self::save(&settings);
+    }
+
+    fn save(settings: &Settings) {
+        if let Err(error) = storage::save(settings) {
+            eprintln!("Could not save the settings: {error}");
+        }
+    }
+
     /// Returns `false` while GTK does not know the sizes yet.
     fn place_all(&self) -> bool {
+        let widgets = self.widgets.borrow();
+
+        // `width()` stays 0 until a widget has been laid out. The bounds
+        // would not, because padding and border count even before that.
         let ready = self.fixed.width() > 0
-            && self.widgets.iter().all(|widget| self.size(&widget.view).0 > 0.0);
+            && widgets.iter().all(|widget| widget.view.width() > 0);
 
         if !ready {
             return false;
@@ -85,8 +236,11 @@ impl WidgetManager {
 
         let settings = self.settings.borrow();
 
-        // Both lists were built in the same order.
-        for (widget, config) in self.widgets.iter().zip(&settings.widgets) {
+        for widget in widgets.iter() {
+            let Some(config) = settings.widgets.iter().find(|c| c.id == widget.id) else {
+                continue;
+            };
+
             let (free_x, free_y) = self.free_space(&widget.view);
             let (x, y) = config.placement.coordinates(free_x, free_y);
 
@@ -94,27 +248,28 @@ impl WidgetManager {
             widget.position.set((x, y));
         }
 
+        drop(widgets);
         self.update_input_region();
         true
     }
 
-    /// Called after widget number `index` is released at (x, y).
-    fn dropped(&self, index: usize, x: f64, y: f64) {
-        let widget = &self.widgets[index];
-        widget.position.set((x, y));
+    /// Called after widget `id` is released at (x, y).
+    fn dropped(&self, id: u32, x: f64, y: f64) {
+        let (free_x, free_y) = {
+            let widgets = self.widgets.borrow();
+            let Some(widget) = widgets.iter().find(|w| w.id == id) else {
+                return;
+            };
+            widget.position.set((x, y));
+            self.free_space(&widget.view)
+        };
         self.update_input_region();
 
-        let (free_x, free_y) = self.free_space(&widget.view);
-        let placement = Placement::from_coordinates(x, y, free_x, free_y);
-
         let mut settings = self.settings.borrow_mut();
-        if let Some(config) = settings.widgets.iter_mut().find(|c| c.id == widget.id) {
-            config.placement = placement;
+        if let Some(config) = settings.widgets.iter_mut().find(|c| c.id == id) {
+            config.placement = Placement::from_coordinates(x, y, free_x, free_y);
         }
-
-        if let Err(error) = storage::save(&settings) {
-            eprintln!("Could not save the settings: {error}");
-        }
+        Self::save(&settings);
     }
 
     /// Width and height, including padding and border.
@@ -135,6 +290,7 @@ impl WidgetManager {
     fn update_input_region(&self) {
         let rects: Vec<cairo::RectangleInt> = self
             .widgets
+            .borrow()
             .iter()
             .map(|widget| {
                 let (x, y) = widget.position.get();

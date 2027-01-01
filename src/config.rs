@@ -25,6 +25,9 @@ pub struct Placement {
 pub struct WidgetConfig {
     pub id: u32,
     pub template: ClockTemplate,
+    // `default` lets files saved before locking existed still load.
+    #[serde(default)]
+    pub locked: bool,
     // `flatten` writes these fields directly into the widget's table.
     #[serde(flatten)]
     pub placement: Placement,
@@ -47,8 +50,8 @@ impl Settings {
 
         Self {
             widgets: vec![
-                WidgetConfig { id: 1, template: ClockTemplate::Digital, placement },
-                WidgetConfig { id: 2, template: ClockTemplate::Digital, placement: second },
+                WidgetConfig { id: 1, template: ClockTemplate::Digital, locked: false, placement },
+                WidgetConfig { id: 2, template: ClockTemplate::Digital, locked: false, placement: second },
             ],
         }
     }
