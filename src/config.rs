@@ -20,6 +20,15 @@ pub struct Placement {
     pub margin_y: i32,
 }
 
+/// Settings that only the digital face uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+// Any field missing from the file gets its default (`false`).
+#[serde(default)]
+pub struct DigitalOptions {
+    pub hour12: bool,
+    pub show_date: bool,
+}
+
 /// Everything we remember about one widget.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WidgetConfig {
@@ -28,6 +37,8 @@ pub struct WidgetConfig {
     // `default` lets files saved before locking existed still load.
     #[serde(default)]
     pub locked: bool,
+    #[serde(flatten)]
+    pub digital: DigitalOptions,
     // `flatten` writes these fields directly into the widget's table.
     #[serde(flatten)]
     pub placement: Placement,
@@ -50,8 +61,8 @@ impl Settings {
 
         Self {
             widgets: vec![
-                WidgetConfig { id: 1, template: ClockTemplate::Digital, locked: false, placement },
-                WidgetConfig { id: 2, template: ClockTemplate::Digital, locked: false, placement: second },
+                WidgetConfig { id: 1, template: ClockTemplate::Digital, locked: false, digital: DigitalOptions::default(), placement },
+                WidgetConfig { id: 2, template: ClockTemplate::Digital, locked: false, digital: DigitalOptions::default(), placement: second },
             ],
         }
     }

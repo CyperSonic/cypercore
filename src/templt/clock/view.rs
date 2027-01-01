@@ -1,19 +1,20 @@
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::time::Duration;
 
-use chrono::{Local, Timelike};
+use chrono::{Local, NaiveDateTime, Timelike};
 use gtk4::glib::{self, ControlFlow};
 use gtk4::prelude::*;
 use gtk4::{cairo, Box as GtkBox, DrawingArea, Label, Orientation};
 
 use super::{ClockInstance, ClockTemplate};
+use crate::config::DigitalOptions;
 
-pub fn create_clock_view(clock: &ClockInstance) -> GtkBox {
+pub fn create_clock_view(clock: &ClockInstance, options: DigitalOptions) -> GtkBox {
     let container = GtkBox::new(Orientation::Vertical, 0);
     container.add_css_class("clock-container");
 
     match clock.template {
-        ClockTemplate::Digital => container.append(&digital_face()),
+        ClockTemplate::Digital => container.append(&digital_face(options)),
         ClockTemplate::Analog => {
             container.add_css_class("analog");
             container.append(&analog_face());
@@ -33,9 +34,27 @@ fn text_face(text: &str) -> Label {
     label
 }
 
-fn digital_face() -> Label {
-    let now = || Local::now().format("%H:%M:%S").to_string();
+/// The `chrono` format string for the time.
+fn time_format(hour12: bool) -> &'static str {
+    // %H: 00-23. %I: 01-12. %p: AM or PM.
+    if hour12 { "%I:%M:%S %p" } else { "%H:%M:%S" }
+}
+
+fn digital_text(now: NaiveDateTime, options: DigitalOptions) -> String {
+    let time = now.format(time_format(options.hour12)).to_string();
+
+    if options.show_date {
+        // For example: 13:05:09, then "Fri, 01 Jan 2027" below it.
+        format!("{time}\n{}", now.format("%a, %d %b %Y"))
+    } else {
+        time
+    }
+}
+
+fn digital_face(options: DigitalOptions) -> Label {
+    let now = move || digital_text(Local::now().naive_local(), options);
     let label = text_face(&now());
+    label.set_justify(gtk4::Justification::Center);
 
     // A weak reference does not keep a removed clock alive.
     let weak = label.downgrade();
@@ -133,5 +152,18 @@ mod tests {
     fn zero_points_up_and_quarter_points_right() {
         assert!((hand_angle(0.0) + FRAC_PI_2).abs() < 1e-9);
         assert!(hand_angle(0.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn digital_text_follows_the_options() {
+        let now = chrono::NaiveDate::from_ymd_opt(2027, 1, 1)
+            .and_then(|date| date.and_hms_opt(13, 5, 9))
+            .unwrap();
+
+        let plain = DigitalOptions::default();
+        assert_eq!(digital_text(now, plain), "13:05:09");
+
+        let both = DigitalOptions { hour12: true, show_date: true };
+        assert_eq!(digital_text(now, both), "01:05:09 PM\nFri, 01 Jan 2027");
     }
 }

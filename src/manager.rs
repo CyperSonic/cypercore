@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{cairo, glib::ControlFlow, ApplicationWindow, Box as GtkBox, Fixed, GestureDrag};
 
-use crate::config::{Placement, Settings, WidgetConfig};
+use crate::config::{DigitalOptions, Placement, Settings, WidgetConfig};
 use crate::desktop;
 use crate::interaction::context_menu::{enable_context_menu, MenuItem};
 use crate::interaction::drag::enable_dragging;
@@ -54,7 +54,7 @@ impl WidgetManager {
     /// Make the view for one widget and connect dragging and its menu.
     fn create(self: &Rc<Self>, config: &WidgetConfig) {
         let clock = ClockInstance::new(config.id, config.template);
-        let view = create_clock_view(&clock);
+        let view = create_clock_view(&clock, config.digital);
         if config.locked {
             view.add_css_class("locked");
         }
@@ -84,19 +84,18 @@ impl WidgetManager {
 
     fn menu_items(self: &Rc<Self>, id: u32) -> Vec<MenuItem> {
         let settings = self.settings.borrow();
-        let locked = settings.widgets.iter().any(|w| w.id == id && w.locked);
+        let Some(config) = settings.widgets.iter().find(|w| w.id == id) else {
+            return Vec::new();
+        };
+        let locked = config.locked;
+        let digital = config.template == ClockTemplate::Digital;
+        let options = config.digital;
         let only_one = settings.widgets.len() == 1;
-        let digital = settings
-            .widgets
-            .iter()
-            .any(|w| w.id == id && w.template == ClockTemplate::Digital);
 
         let lock = self.clone();
         let style = self.clone();
-        let add = self.clone();
-        let remove = self.clone();
 
-        vec![
+        let mut items = vec![
             MenuItem {
                 label: if locked { "Unlock" } else { "Lock" },
                 enabled: true,
@@ -105,20 +104,54 @@ impl WidgetManager {
             MenuItem {
                 label: if digital { "Switch to analog" } else { "Switch to digital" },
                 enabled: !locked,
-                action: Box::new(move || style.toggle_style(id)),
+                action: Box::new(move || {
+                    style.change(id, |config| {
+                        config.template = match config.template {
+                            ClockTemplate::Digital => ClockTemplate::Analog,
+                            _ => ClockTemplate::Digital,
+                        };
+                    })
+                }),
             },
-            MenuItem {
-                label: "Add clock",
-                enabled: true,
-                action: Box::new(move || add.add_clock(id)),
-            },
-            MenuItem {
-                label: "Remove",
-                // Keep one, otherwise there is nothing left to right-click.
-                enabled: !only_one && !locked,
-                action: Box::new(move || remove.remove(id)),
-            },
-        ]
+        ];
+
+        // These two make sense only for the digital face.
+        if digital {
+            let hours = self.clone();
+            let date = self.clone();
+
+            items.push(MenuItem {
+                label: if options.hour12 { "Use 24-hour time" } else { "Use 12-hour time" },
+                enabled: !locked,
+                action: Box::new(move || {
+                    hours.change(id, |c| c.digital.hour12 = !c.digital.hour12)
+                }),
+            });
+            items.push(MenuItem {
+                label: if options.show_date { "Hide date" } else { "Show date" },
+                enabled: !locked,
+                action: Box::new(move || {
+                    date.change(id, |c| c.digital.show_date = !c.digital.show_date)
+                }),
+            });
+        }
+
+        let add = self.clone();
+        let remove = self.clone();
+
+        items.push(MenuItem {
+            label: "Add clock",
+            enabled: true,
+            action: Box::new(move || add.add_clock(id)),
+        });
+        items.push(MenuItem {
+            label: "Remove",
+            // Keep one, otherwise there is nothing left to right-click.
+            enabled: !only_one && !locked,
+            action: Box::new(move || remove.remove(id)),
+        });
+
+        items
     }
 
     /// Returns whether this widget may be dragged now.
@@ -180,6 +213,7 @@ impl WidgetManager {
                 id,
                 template: ClockTemplate::Digital,
                 locked: false,
+                digital: DigitalOptions::default(),
                 placement: Placement::from_coordinates(x, y, free_x, free_y),
             };
             settings.widgets.push(config.clone());
@@ -204,17 +238,14 @@ impl WidgetManager {
         });
     }
 
-    /// Switch between digital and analog by rebuilding the view.
-    fn toggle_style(self: &Rc<Self>, id: u32) {
+    /// Apply `edit` to one widget's settings, save, and rebuild its view.
+    fn change(self: &Rc<Self>, id: u32, edit: impl FnOnce(&mut WidgetConfig)) {
         let config = {
             let mut settings = self.settings.borrow_mut();
             let Some(config) = settings.widgets.iter_mut().find(|w| w.id == id) else {
                 return;
             };
-            config.template = match config.template {
-                ClockTemplate::Digital => ClockTemplate::Analog,
-                _ => ClockTemplate::Digital,
-            };
+            edit(config);
             let config = config.clone();
             Self::save(&settings);
             config
