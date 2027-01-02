@@ -1,5 +1,7 @@
+use std::cell::RefCell;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
-use std::time::Duration;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use chrono::{Local, NaiveDateTime, Timelike};
 use gtk4::glib::{self, ControlFlow};
@@ -225,6 +227,23 @@ fn flip_numbers(now: NaiveDateTime, hour12: bool) -> [String; 3] {
     [hour, "%M", "%S"].map(|format| now.format(format).to_string())
 }
 
+/// How long one card takes to fall, in seconds.
+const FLIP_SECONDS: f64 = 0.6;
+
+/// What the three cards show, and when they last changed.
+struct FlipState {
+    old: [String; 3],
+    new: [String; 3],
+    changed: Instant,
+}
+
+impl FlipState {
+    /// 0.0 when a flip starts, 1.0 when it has finished.
+    fn progress(&self) -> f64 {
+        (self.changed.elapsed().as_secs_f64() / FLIP_SECONDS).min(1.0)
+    }
+}
+
 fn flip_face(options: DigitalOptions, appearance: Appearance) -> DrawingArea {
     let card: i32 = match appearance.size {
         TextSize::Small => 80,
@@ -235,66 +254,177 @@ fn flip_face(options: DigitalOptions, appearance: Appearance) -> DrawingArea {
     let spacing = card * 2 / 13;
     let (paper, ink) = palette(appearance.theme);
 
-    let area = drawing(card * 3 + spacing * 2, card);
-    area.set_draw_func(move |_, context, _, _| {
-        let numbers = flip_numbers(Local::now().naive_local(), options.hour12);
+    let area = DrawingArea::new();
+    area.set_content_width(card * 3 + spacing * 2);
+    area.set_content_height(card);
+    area.set_halign(Align::Center);
+    area.set_valign(Align::Center);
 
-        for (index, number) in (0..).zip(&numbers) {
+    let now = flip_numbers(Local::now().naive_local(), options.hour12);
+    // `Rc<RefCell<..>>` lets the timer write what the draw function reads.
+    let state = Rc::new(RefCell::new(FlipState {
+        old: now.clone(),
+        new: now,
+        changed: Instant::now(),
+    }));
+
+    let drawn = state.clone();
+    area.set_draw_func(move |_, context, _, _| {
+        let state = drawn.borrow();
+        let progress = state.progress();
+
+        for (index, (old, new)) in (0..).zip(state.old.iter().zip(&state.new)) {
             let x = f64::from(index * (card + spacing));
-            if let Err(error) = draw_card(context, x, f64::from(card), number, paper, ink) {
+            // A card whose number did not change stays still.
+            let progress = if old == new { 1.0 } else { progress };
+            let result = draw_card(
+                context,
+                x,
+                f64::from(card),
+                (old, new),
+                progress,
+                (paper, ink),
+            );
+            if let Err(error) = result {
                 eprintln!("Could not draw the clock: {error}");
             }
         }
     });
+
+    // Look for a new time often, so a flip starts close to the real second.
+    let weak = area.downgrade();
+    glib::timeout_add_local(Duration::from_millis(100), move || {
+        let Some(area) = weak.upgrade() else {
+            return ControlFlow::Break;
+        };
+        let now = flip_numbers(Local::now().naive_local(), options.hour12);
+        if now != state.borrow().new {
+            {
+                let mut state = state.borrow_mut();
+                state.old = std::mem::replace(&mut state.new, now);
+                state.changed = Instant::now();
+            }
+            animate(&area, state.clone());
+        }
+        ControlFlow::Continue
+    });
+
     area
 }
 
-/// A rounded square cut in two by a thin, see-through gap.
+/// Repaint on every screen frame until the flip is over, then stop.
+fn animate(area: &DrawingArea, state: Rc<RefCell<FlipState>>) {
+    // Respect the user's "reduce animation" setting.
+    if !area.settings().is_gtk_enable_animations() {
+        state.borrow_mut().old = state.borrow().new.clone();
+        area.queue_draw();
+        return;
+    }
+
+    area.add_tick_callback(move |area, _| {
+        area.queue_draw();
+        if state.borrow().progress() < 1.0 {
+            ControlFlow::Continue
+        } else {
+            ControlFlow::Break
+        }
+    });
+}
+
+/// The moving flap: is it still the top half, and how tall is it (0 to 1)?
+fn flap(progress: f64) -> (bool, f64) {
+    // Squaring makes it speed up, like something falling.
+    let angle = progress * progress * PI;
+    (angle < FRAC_PI_2, angle.cos().abs())
+}
+
+/// One card part-way through changing from `old` to `new`.
 fn draw_card(
     context: &cairo::Context,
     x: f64,
     size: f64,
-    number: &str,
-    paper: Rgb,
-    ink: Rgb,
+    (old, new): (&str, &str),
+    progress: f64,
+    colors: (Rgb, Rgb),
 ) -> Result<(), cairo::Error> {
+    let (falling_from_top, height) = flap(progress);
+
+    // Underneath: the new top is already there, the old bottom still is.
+    draw_half(context, x, size, new, true, 1.0, 0.0, colors)?;
+    draw_half(context, x, size, old, false, 1.0, 0.0, colors)?;
+
+    // On top: the flap. It darkens as it turns away from the light.
+    let shade = 0.35 * (1.0 - height);
+    let number = if falling_from_top { old } else { new };
+    draw_half(context, x, size, number, falling_from_top, height, shade, colors)
+}
+
+/// The top or bottom half of a card, squashed towards the middle line.
+#[allow(clippy::too_many_arguments)]
+fn draw_half(
+    context: &cairo::Context,
+    x: f64,
+    size: f64,
+    number: &str,
+    top: bool,
+    height: f64,
+    shade: f64,
+    (paper, ink): (Rgb, Rgb),
+) -> Result<(), cairo::Error> {
+    // A flap seen edge-on is invisible (and Cairo cannot scale by zero).
+    if height < 0.01 {
+        return Ok(());
+    }
+
     let gap = (size * 0.02).max(2.0);
     let half = (size - gap) / 2.0;
     let radius = size * 0.115;
-
-    // Draw everything twice, each time clipped to one half.
-    for top in [0.0, half + gap] {
-        context.save()?;
-        context.rectangle(x, top, size, half);
-        context.clip();
-
+    let card_shape = || {
         context.new_path();
         context.arc(x + size - radius, radius, radius, -FRAC_PI_2, 0.0);
         context.arc(x + size - radius, size - radius, radius, 0.0, FRAC_PI_2);
         context.arc(x + radius, size - radius, radius, FRAC_PI_2, PI);
         context.arc(x + radius, radius, radius, PI, PI + FRAC_PI_2);
         context.close_path();
-        context.set_source_rgb(paper.0, paper.1, paper.2);
-        context.fill()?;
+    };
 
-        // Tall, narrow digits: measure "00", then stretch it to fit.
-        context.select_font_face("sans-serif", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
-        context.set_font_size(100.0);
-        let reference = context.text_extents("00")?;
-        let digits = context.text_extents(number)?;
+    context.save()?;
 
-        context.translate(x + size / 2.0, size / 2.0);
-        context.scale(size * 0.70 / reference.width(), size * 0.61 / reference.height());
-        context.move_to(
-            -digits.width() / 2.0 - digits.x_bearing(),
-            reference.height() / 2.0,
-        );
-        context.set_source_rgb(ink.0, ink.1, ink.2);
-        context.show_text(number)?;
-        context.restore()?;
-    }
+    // Scale around the middle line, which acts as the hinge.
+    context.translate(0.0, size / 2.0);
+    context.scale(1.0, height);
+    context.translate(0.0, -size / 2.0);
 
-    Ok(())
+    let start = if top { 0.0 } else { half + gap };
+    context.rectangle(x, start, size, half);
+    context.clip();
+
+    card_shape();
+    context.set_source_rgb(paper.0, paper.1, paper.2);
+    context.fill()?;
+
+    // Tall, narrow digits: measure "00", then stretch it to fit.
+    context.select_font_face("sans-serif", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+    context.set_font_size(100.0);
+    let reference = context.text_extents("00")?;
+    let digits = context.text_extents(number)?;
+
+    context.save()?;
+    context.translate(x + size / 2.0, size / 2.0);
+    context.scale(size * 0.70 / reference.width(), size * 0.61 / reference.height());
+    context.move_to(
+        -digits.width() / 2.0 - digits.x_bearing(),
+        reference.height() / 2.0,
+    );
+    context.set_source_rgb(ink.0, ink.1, ink.2);
+    context.show_text(number)?;
+    context.restore()?;
+
+    card_shape();
+    context.set_source_rgba(0.0, 0.0, 0.0, shade);
+    context.fill()?;
+
+    context.restore()
 }
 
 #[cfg(test)]
@@ -317,6 +447,13 @@ mod tests {
     fn digital_shows_am_or_pm_only_in_12_hour_time() {
         assert_eq!(time_parts(evening(), true), ("06:09".into(), "PM".into()));
         assert_eq!(time_parts(evening(), false), ("18:09".into(), String::new()));
+    }
+
+    #[test]
+    fn flap_falls_from_the_top_and_lands_at_the_bottom() {
+        assert_eq!(flap(0.0), (true, 1.0));
+        let (top, height) = flap(1.0);
+        assert!(!top && (height - 1.0).abs() < 1e-9);
     }
 
     #[test]
