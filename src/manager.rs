@@ -4,14 +4,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{cairo, glib::ControlFlow, ApplicationWindow, Box as GtkBox, Fixed, GestureDrag};
+use gtk4::{cairo, glib, glib::ControlFlow, ApplicationWindow, Box as GtkBox, Fixed, GestureDrag, Window};
 
-use crate::config::{
-    Appearance, DigitalOptions, Placement, Settings, TextSize, Theme, WidgetConfig,
-};
+use crate::config::{Appearance, DigitalOptions, Placement, Settings, WidgetConfig};
 use crate::desktop;
 use crate::interaction::context_menu::{enable_context_menu, MenuItem};
 use crate::interaction::drag::enable_dragging;
+use crate::settings_window;
 use crate::storage;
 use crate::templt::clock::view::create_clock_view;
 use crate::templt::clock::{ClockInstance, ClockTemplate};
@@ -32,6 +31,8 @@ pub struct WidgetManager {
     // `RefCell` lets us change these through a shared `Rc`.
     widgets: RefCell<Vec<ActiveWidget>>,
     settings: RefCell<Settings>,
+    // The open settings window and the widget it belongs to.
+    dialog: RefCell<Option<(u32, Window)>>,
 }
 
 impl WidgetManager {
@@ -43,6 +44,7 @@ impl WidgetManager {
             fixed: fixed.clone(),
             widgets: RefCell::new(Vec::new()),
             settings: RefCell::new(settings),
+            dialog: RefCell::new(None),
         });
 
         let configs = manager.settings.borrow().widgets.clone();
@@ -86,102 +88,88 @@ impl WidgetManager {
 
     fn menu_items(self: &Rc<Self>, id: u32) -> Vec<MenuItem> {
         let settings = self.settings.borrow();
-        let Some(config) = settings.widgets.iter().find(|w| w.id == id) else {
-            return Vec::new();
-        };
-        let locked = config.locked;
-        let digital = config.template == ClockTemplate::Digital;
-        let options = config.digital;
-        let appearance = config.appearance;
+        let locked = settings.widgets.iter().any(|w| w.id == id && w.locked);
         let only_one = settings.widgets.len() == 1;
 
         let lock = self.clone();
-        let style = self.clone();
+        let edit = self.clone();
+        let add = self.clone();
+        let remove = self.clone();
 
-        let mut items = vec![
+        vec![
             MenuItem {
                 label: if locked { "Unlock" } else { "Lock" },
                 enabled: true,
                 action: Box::new(move || lock.toggle_lock(id)),
             },
             MenuItem {
-                label: if digital { "Switch to analog" } else { "Switch to digital" },
+                label: "Settings",
                 enabled: !locked,
-                action: Box::new(move || {
-                    style.change(id, |config| {
-                        config.template = match config.template {
-                            ClockTemplate::Digital => ClockTemplate::Analog,
-                            _ => ClockTemplate::Digital,
-                        };
-                    })
-                }),
+                action: Box::new(move || edit.open_settings(id)),
             },
-        ];
+            MenuItem {
+                label: "Add clock",
+                enabled: true,
+                action: Box::new(move || add.add_clock(id)),
+            },
+            MenuItem {
+                label: "Remove",
+                // Keep one, otherwise there is nothing left to right-click.
+                enabled: !only_one && !locked,
+                action: Box::new(move || remove.remove(id)),
+            },
+        ]
+    }
 
-        // These two make sense only for the digital face.
-        if digital {
-            let hours = self.clone();
-            let date = self.clone();
+    /// Show the settings window for widget `id`, replacing any other one.
+    fn open_settings(self: &Rc<Self>, id: u32) {
+        self.close_settings();
 
-            items.push(MenuItem {
-                label: if options.hour12 { "Use 24-hour time" } else { "Use 12-hour time" },
-                enabled: !locked,
-                action: Box::new(move || {
-                    hours.change(id, |c| c.digital.hour12 = !c.digital.hour12)
-                }),
-            });
-            items.push(MenuItem {
-                label: if options.show_date { "Hide date" } else { "Show date" },
-                enabled: !locked,
-                action: Box::new(move || {
-                    date.change(id, |c| c.digital.show_date = !c.digital.show_date)
-                }),
-            });
+        let Some(app) = self.window.application() else {
+            return;
+        };
+        let Some(config) = self
+            .settings
+            .borrow()
+            .widgets
+            .iter()
+            .find(|w| w.id == id)
+            .cloned()
+        else {
+            return;
+        };
+
+        let manager = self.clone();
+        let apply: settings_window::Apply =
+            Rc::new(move |edit| manager.change(id, |config| edit(config)));
+
+        let dialog = settings_window::build(&app, &config, apply);
+
+        // Forget the window when the user closes it.
+        let manager = self.clone();
+        dialog.connect_close_request(move |_| {
+            manager.dialog.take();
+            glib::Propagation::Proceed
+        });
+
+        dialog.present();
+        *self.dialog.borrow_mut() = Some((id, dialog));
+    }
+
+    fn close_settings(&self) {
+        // `take` ends the borrow before `close` runs the handler above.
+        let open = self.dialog.take();
+        if let Some((_, dialog)) = open {
+            dialog.close();
         }
+    }
 
-        let theme = self.clone();
-        let size = self.clone();
-
-        // Each label says what clicking will give you.
-        items.push(MenuItem {
-            label: match appearance.theme.next() {
-                Theme::Clear => "Use clear theme",
-                Theme::Dark => "Use dark theme",
-                Theme::Light => "Use light theme",
-            },
-            enabled: !locked,
-            action: Box::new(move || {
-                theme.change(id, |c| c.appearance.theme = c.appearance.theme.next())
-            }),
-        });
-        items.push(MenuItem {
-            label: match appearance.size.next() {
-                TextSize::Small => "Use small size",
-                TextSize::Medium => "Use medium size",
-                TextSize::Large => "Use large size",
-            },
-            enabled: !locked,
-            action: Box::new(move || {
-                size.change(id, |c| c.appearance.size = c.appearance.size.next())
-            }),
-        });
-
-        let add = self.clone();
-        let remove = self.clone();
-
-        items.push(MenuItem {
-            label: "Add clock",
-            enabled: true,
-            action: Box::new(move || add.add_clock(id)),
-        });
-        items.push(MenuItem {
-            label: "Remove",
-            // Keep one, otherwise there is nothing left to right-click.
-            enabled: !only_one && !locked,
-            action: Box::new(move || remove.remove(id)),
-        });
-
-        items
+    /// Close the window if it belongs to widget `id`.
+    fn close_settings_for(&self, id: u32) {
+        let belongs = self.dialog.borrow().as_ref().is_some_and(|d| d.0 == id);
+        if belongs {
+            self.close_settings();
+        }
     }
 
     /// Returns whether this widget may be dragged now.
@@ -200,6 +188,9 @@ impl WidgetManager {
     }
 
     fn toggle_lock(&self, id: u32) {
+        // A locked widget must not be edited from an open window.
+        self.close_settings_for(id);
+
         let mut settings = self.settings.borrow_mut();
         let Some(config) = settings.widgets.iter_mut().find(|w| w.id == id) else {
             return;
@@ -302,6 +293,7 @@ impl WidgetManager {
     }
 
     fn remove(&self, id: u32) {
+        self.close_settings_for(id);
         self.detach(id);
         self.update_input_region();
 

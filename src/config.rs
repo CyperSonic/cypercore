@@ -37,33 +37,12 @@ pub enum Theme {
     Light,
 }
 
-impl Theme {
-    /// The theme the menu switches to next.
-    pub fn next(self) -> Self {
-        match self {
-            Self::Clear => Self::Dark,
-            Self::Dark => Self::Light,
-            Self::Light => Self::Clear,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TextSize {
     Small,
     #[default]
     Medium,
     Large,
-}
-
-impl TextSize {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Small => Self::Medium,
-            Self::Medium => Self::Large,
-            Self::Large => Self::Small,
-        }
-    }
 }
 
 /// How a widget looks.

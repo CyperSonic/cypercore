@@ -2,6 +2,7 @@ mod config;
 mod desktop;
 mod interaction;
 mod manager;
+mod settings_window;
 mod storage;
 mod templt;
 
