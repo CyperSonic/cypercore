@@ -14,7 +14,7 @@ use gtk4::{Application, ApplicationWindow, CssProvider, Fixed};
 
 fn main() {
     let app = Application::builder()
-        .application_id("com.desktopwidgets.app")
+        .application_id("io.github.harshcodespaces.Widgets")
         .build();
 
     app.connect_startup(|_| {

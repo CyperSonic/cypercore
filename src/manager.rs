@@ -95,6 +95,7 @@ impl WidgetManager {
         let edit = self.clone();
         let add = self.clone();
         let remove = self.clone();
+        let window = self.window.clone();
 
         vec![
             MenuItem {
@@ -117,6 +118,16 @@ impl WidgetManager {
                 // Keep one, otherwise there is nothing left to right-click.
                 enabled: !only_one && !locked,
                 action: Box::new(move || remove.remove(id)),
+            },
+            MenuItem {
+                label: "Quit",
+                enabled: true,
+                // Settings are saved on every change, so nothing is lost.
+                action: Box::new(move || {
+                    if let Some(app) = window.application() {
+                        app.quit();
+                    }
+                }),
             },
         ]
     }

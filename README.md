@@ -27,7 +27,7 @@ Drag a clock with the left button. Right-click it for the menu.
 
 ## Requirements
 
-A recent Rust toolchain (install with [rustup](https://rustup.rs)) and the GTK4 libraries.
+Rust 1.93 or newer (install with [rustup](https://rustup.rs)) and the GTK4 libraries.
 
 Arch:
 
@@ -47,7 +47,7 @@ Run from the project folder:
 
     cargo run --release
 
-Stop it with Ctrl+C. Run the tests with `cargo test`.
+Quit from the right-click menu. Run the tests with `cargo test`.
 
 ## Configuration
 
@@ -76,4 +76,4 @@ X11, autostart, packaging.
 
 ## License
 
-Not chosen yet.
+[MIT](LICENSE)

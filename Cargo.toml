@@ -1,7 +1,13 @@
 [package]
-name = "Widgets"
+name = "desktop-widgets"
 version = "0.1.0"
 edition = "2024"
+# The oldest Rust that can build our dependencies.
+rust-version = "1.93"
+description = "Customizable clock widgets for the Linux desktop"
+authors = ["harshcodespaces <337421519+harshcodespaces@users.noreply.github.com>"]
+license = "MIT"
+readme = "README.md"
 
 [dependencies]
 chrono = { version = "0.4.46", features = ["clock"] }
