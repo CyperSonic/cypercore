@@ -46,3 +46,25 @@ window.desktop-widget {
 .clock-container.analog {
     min-width: 160px;
 }
+
+/* Themes. "clear" is the original look, so it needs no rules. */
+.clock-container.theme-dark {
+    background-color: rgba(20, 20, 28, 0.85);
+}
+
+.clock-container.theme-light {
+    background-color: rgba(245, 245, 250, 0.9);
+}
+
+.clock-container.theme-light .clock-label {
+    color: #1e1e2e;
+}
+
+/* Text sizes. Medium is the default 22px. */
+.clock-container.size-small .clock-label {
+    font-size: 16px;
+}
+
+.clock-container.size-large .clock-label {
+    font-size: 40px;
+}

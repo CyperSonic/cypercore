@@ -29,6 +29,51 @@ pub struct DigitalOptions {
     pub show_date: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Theme {
+    #[default]
+    Clear,
+    Dark,
+    Light,
+}
+
+impl Theme {
+    /// The theme the menu switches to next.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Clear => Self::Dark,
+            Self::Dark => Self::Light,
+            Self::Light => Self::Clear,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl TextSize {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Small => Self::Medium,
+            Self::Medium => Self::Large,
+            Self::Large => Self::Small,
+        }
+    }
+}
+
+/// How a widget looks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+    pub theme: Theme,
+    pub size: TextSize,
+}
+
 /// Everything we remember about one widget.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WidgetConfig {
@@ -39,6 +84,8 @@ pub struct WidgetConfig {
     pub locked: bool,
     #[serde(flatten)]
     pub digital: DigitalOptions,
+    #[serde(flatten)]
+    pub appearance: Appearance,
     // `flatten` writes these fields directly into the widget's table.
     #[serde(flatten)]
     pub placement: Placement,
@@ -61,8 +108,8 @@ impl Settings {
 
         Self {
             widgets: vec![
-                WidgetConfig { id: 1, template: ClockTemplate::Digital, locked: false, digital: DigitalOptions::default(), placement },
-                WidgetConfig { id: 2, template: ClockTemplate::Digital, locked: false, digital: DigitalOptions::default(), placement: second },
+                WidgetConfig { id: 1, template: ClockTemplate::Digital, locked: false, digital: DigitalOptions::default(), appearance: Appearance::default(), placement },
+                WidgetConfig { id: 2, template: ClockTemplate::Digital, locked: false, digital: DigitalOptions::default(), appearance: Appearance::default(), placement: second },
             ],
         }
     }

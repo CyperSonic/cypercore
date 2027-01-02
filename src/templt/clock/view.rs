@@ -7,17 +7,33 @@ use gtk4::prelude::*;
 use gtk4::{cairo, Box as GtkBox, DrawingArea, Label, Orientation};
 
 use super::{ClockInstance, ClockTemplate};
-use crate::config::DigitalOptions;
+use crate::config::{Appearance, DigitalOptions, TextSize, Theme};
 
-pub fn create_clock_view(clock: &ClockInstance, options: DigitalOptions) -> GtkBox {
+pub fn create_clock_view(
+    clock: &ClockInstance,
+    options: DigitalOptions,
+    appearance: Appearance,
+) -> GtkBox {
     let container = GtkBox::new(Orientation::Vertical, 0);
     container.add_css_class("clock-container");
+
+    // Rust picks a class name; style.css decides what it looks like.
+    container.add_css_class(match appearance.theme {
+        Theme::Clear => "theme-clear",
+        Theme::Dark => "theme-dark",
+        Theme::Light => "theme-light",
+    });
+    container.add_css_class(match appearance.size {
+        TextSize::Small => "size-small",
+        TextSize::Medium => "size-medium",
+        TextSize::Large => "size-large",
+    });
 
     match clock.template {
         ClockTemplate::Digital => container.append(&digital_face(options)),
         ClockTemplate::Analog => {
             container.add_css_class("analog");
-            container.append(&analog_face());
+            container.append(&analog_face(appearance));
         }
         ClockTemplate::Flip => container.append(&text_face("Flip template coming soon")),
         ClockTemplate::Minimal => container.append(&text_face("Minimal template coming soon")),
@@ -70,16 +86,27 @@ fn digital_face(options: DigitalOptions) -> Label {
     label
 }
 
-fn analog_face() -> DrawingArea {
+fn analog_face(appearance: Appearance) -> DrawingArea {
+    let diameter = match appearance.size {
+        TextSize::Small => 120,
+        TextSize::Medium => 160,
+        TextSize::Large => 240,
+    };
+    // CSS cannot colour Cairo drawings for us, so choose the ink here.
+    let ink = match appearance.theme {
+        Theme::Light => (0.12, 0.12, 0.18),
+        Theme::Clear | Theme::Dark => (1.0, 1.0, 1.0),
+    };
+
     let area = DrawingArea::new();
-    area.set_content_width(160);
-    area.set_content_height(160);
+    area.set_content_width(diameter);
+    area.set_content_height(diameter);
     area.set_hexpand(true);
     area.set_vexpand(true);
 
     // GTK calls this whenever the area must be painted.
-    area.set_draw_func(|_, context, width, height| {
-        if let Err(error) = draw_analog(context, f64::from(width), f64::from(height)) {
+    area.set_draw_func(move |_, context, width, height| {
+        if let Err(error) = draw_analog(context, f64::from(width), f64::from(height), ink) {
             eprintln!("Could not draw the clock: {error}");
         }
     });
@@ -103,15 +130,21 @@ fn hand_angle(turn: f64) -> f64 {
     turn * TAU - FRAC_PI_2
 }
 
-fn draw_analog(context: &cairo::Context, width: f64, height: f64) -> Result<(), cairo::Error> {
+fn draw_analog(
+    context: &cairo::Context,
+    width: f64,
+    height: f64,
+    (red, green, blue): (f64, f64, f64),
+) -> Result<(), cairo::Error> {
     let (center_x, center_y) = (width / 2.0, height / 2.0);
     let radius = width.min(height) / 2.0 - 4.0;
 
     // Dial: a dark disc with a white rim.
     context.arc(center_x, center_y, radius, 0.0, TAU);
-    context.set_source_rgba(0.0, 0.0, 0.0, 0.35);
+    // A faint tint of the ink colour fills the dial.
+    context.set_source_rgba(red, green, blue, 0.08);
     context.fill_preserve()?;
-    context.set_source_rgb(1.0, 1.0, 1.0);
+    context.set_source_rgb(red, green, blue);
     context.set_line_width(2.0);
     context.stroke()?;
 

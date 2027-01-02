@@ -6,7 +6,9 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{cairo, glib::ControlFlow, ApplicationWindow, Box as GtkBox, Fixed, GestureDrag};
 
-use crate::config::{DigitalOptions, Placement, Settings, WidgetConfig};
+use crate::config::{
+    Appearance, DigitalOptions, Placement, Settings, TextSize, Theme, WidgetConfig,
+};
 use crate::desktop;
 use crate::interaction::context_menu::{enable_context_menu, MenuItem};
 use crate::interaction::drag::enable_dragging;
@@ -54,7 +56,7 @@ impl WidgetManager {
     /// Make the view for one widget and connect dragging and its menu.
     fn create(self: &Rc<Self>, config: &WidgetConfig) {
         let clock = ClockInstance::new(config.id, config.template);
-        let view = create_clock_view(&clock, config.digital);
+        let view = create_clock_view(&clock, config.digital, config.appearance);
         if config.locked {
             view.add_css_class("locked");
         }
@@ -90,6 +92,7 @@ impl WidgetManager {
         let locked = config.locked;
         let digital = config.template == ClockTemplate::Digital;
         let options = config.digital;
+        let appearance = config.appearance;
         let only_one = settings.widgets.len() == 1;
 
         let lock = self.clone();
@@ -135,6 +138,33 @@ impl WidgetManager {
                 }),
             });
         }
+
+        let theme = self.clone();
+        let size = self.clone();
+
+        // Each label says what clicking will give you.
+        items.push(MenuItem {
+            label: match appearance.theme.next() {
+                Theme::Clear => "Use clear theme",
+                Theme::Dark => "Use dark theme",
+                Theme::Light => "Use light theme",
+            },
+            enabled: !locked,
+            action: Box::new(move || {
+                theme.change(id, |c| c.appearance.theme = c.appearance.theme.next())
+            }),
+        });
+        items.push(MenuItem {
+            label: match appearance.size.next() {
+                TextSize::Small => "Use small size",
+                TextSize::Medium => "Use medium size",
+                TextSize::Large => "Use large size",
+            },
+            enabled: !locked,
+            action: Box::new(move || {
+                size.change(id, |c| c.appearance.size = c.appearance.size.next())
+            }),
+        });
 
         let add = self.clone();
         let remove = self.clone();
@@ -214,6 +244,7 @@ impl WidgetManager {
                 template: ClockTemplate::Digital,
                 locked: false,
                 digital: DigitalOptions::default(),
+                appearance: Appearance::default(),
                 placement: Placement::from_coordinates(x, y, free_x, free_y),
             };
             settings.widgets.push(config.clone());
