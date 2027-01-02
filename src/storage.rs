@@ -88,6 +88,17 @@ mod tests {
     }
 
     #[test]
+    fn removed_styles_open_as_digital() {
+        for old in ["Minimal", "Stacked", "Binary"] {
+            let text = format!(
+                "[[widgets]]\nid = 1\ntemplate = \"{old}\"\nposition = \"TopLeft\"\nmargin_x = 9\nmargin_y = 9\n"
+            );
+            let settings = parse(&text).unwrap();
+            assert_eq!(settings.widgets[0].template, crate::templt::clock::ClockTemplate::Digital);
+        }
+    }
+
+    #[test]
     fn new_format_survives_a_round_trip() {
         let settings = Settings::default();
         let text = toml::to_string_pretty(&settings).unwrap();

@@ -12,7 +12,6 @@ use crate::templt::clock::ClockTemplate;
 pub type Apply = Rc<dyn Fn(Box<dyn FnOnce(&mut WidgetConfig)>)>;
 
 // The order of each list matches the order of its names in the drop-down.
-const STYLES: [ClockTemplate; 2] = [ClockTemplate::Digital, ClockTemplate::Analog];
 const THEMES: [Theme; 3] = [Theme::Clear, Theme::Dark, Theme::Light];
 const SIZES: [TextSize; 3] = [TextSize::Small, TextSize::Medium, TextSize::Large];
 
@@ -26,7 +25,8 @@ pub fn build(app: &Application, config: &WidgetConfig, apply: Apply) -> Window {
         .margin_end(18)
         .build();
 
-    let style = choice(&["Digital", "Analog"], &STYLES, config.template);
+    let names = ClockTemplate::ALL.map(ClockTemplate::name);
+    let style = choice(&names, &ClockTemplate::ALL, config.template);
     let theme = choice(&["Clear", "Dark", "Light"], &THEMES, config.appearance.theme);
     let size = choice(&["Small", "Medium", "Large"], &SIZES, config.appearance.size);
     let hour12 = switch(config.digital.hour12);
@@ -38,22 +38,20 @@ pub fn build(app: &Application, config: &WidgetConfig, apply: Apply) -> Window {
     add_row(&grid, 3, "12-hour time", &hour12);
     add_row(&grid, 4, "Show date", &date);
 
-    // The last two rows apply only to the digital face.
-    let digital = config.template != ClockTemplate::Analog;
-    hour12.set_sensitive(digital);
-    date.set_sensitive(digital);
+    // Grey out the rows that the chosen style ignores.
+    hour12.set_sensitive(config.template.uses_hour12());
+    date.set_sensitive(config.template.uses_date());
 
     // Signals are connected after the starting values are set,
     // so opening the window does not count as a change.
     let send = apply.clone();
     let (hour12_row, date_row) = (hour12.clone(), date.clone());
     style.connect_selected_notify(move |list| {
-        let Some(&template) = STYLES.get(list.selected() as usize) else {
+        let Some(&template) = ClockTemplate::ALL.get(list.selected() as usize) else {
             return;
         };
-        let digital = template == ClockTemplate::Digital;
-        hour12_row.set_sensitive(digital);
-        date_row.set_sensitive(digital);
+        hour12_row.set_sensitive(template.uses_hour12());
+        date_row.set_sensitive(template.uses_date());
         send(Box::new(move |c| c.template = template));
     });
 

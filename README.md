@@ -4,7 +4,7 @@ A Linux desktop widget application written in Rust with GTK4. Early development.
 
 ## Features
 
-- Digital and analog clocks that sit on the desktop, below normal windows
+- Digital, analog and flip clocks that sit on the desktop, below normal windows
 - Multiple independent clocks: add and remove from the right-click menu
 - Drag anywhere on the screen; lock a clock to prevent moving it
 - Settings window: style, theme, size, 12-hour time and date
@@ -71,7 +71,7 @@ Settings are saved in `~/.config/desktop-widgets/config.toml`
 
 ## Roadmap
 
-Flip and minimal clocks, more widget types, multi-monitor support,
+More widget types, multi-monitor support,
 X11, autostart, packaging.
 
 ## License

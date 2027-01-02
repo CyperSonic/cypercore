@@ -1,13 +1,15 @@
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::time::Duration;
 
 use chrono::{Local, NaiveDateTime, Timelike};
 use gtk4::glib::{self, ControlFlow};
 use gtk4::prelude::*;
-use gtk4::{cairo, Box as GtkBox, DrawingArea, Label, Orientation};
+use gtk4::{cairo, Align, Box as GtkBox, DrawingArea, Label, Orientation};
 
 use super::{ClockInstance, ClockTemplate};
 use crate::config::{Appearance, DigitalOptions, TextSize, Theme};
+
+type Rgb = (f64, f64, f64);
 
 pub fn create_clock_view(
     clock: &ClockInstance,
@@ -31,96 +33,108 @@ pub fn create_clock_view(
 
     match clock.template {
         ClockTemplate::Digital => container.append(&digital_face(options)),
-        ClockTemplate::Analog => {
-            container.add_css_class("analog");
-            container.append(&analog_face(appearance));
-        }
-        ClockTemplate::Flip => container.append(&text_face("Flip template coming soon")),
-        ClockTemplate::Minimal => container.append(&text_face("Minimal template coming soon")),
+        ClockTemplate::Analog => container.append(&analog_face(appearance)),
+        ClockTemplate::Flip => container.append(&flip_face(options, appearance)),
     }
 
     container
 }
 
-fn text_face(text: &str) -> Label {
-    let label = Label::new(Some(text));
-    label.add_css_class("clock-label");
-    label.set_hexpand(true);
-    label.set_vexpand(true);
-    label
-}
-
-/// The `chrono` format string for the time.
-fn time_format(hour12: bool) -> &'static str {
-    // %H: 00-23. %I: 01-12. %p: AM or PM.
-    if hour12 { "%I:%M:%S %p" } else { "%H:%M:%S" }
-}
-
-fn digital_text(now: NaiveDateTime, options: DigitalOptions) -> String {
-    let time = now.format(time_format(options.hour12)).to_string();
-
-    if options.show_date {
-        // For example: 13:05:09, then "Fri, 01 Jan 2027" below it.
-        format!("{time}\n{}", now.format("%a, %d %b %Y"))
-    } else {
-        time
+/// (card or dial colour, digit and hand colour) for Cairo drawings.
+fn palette(theme: Theme) -> (Rgb, Rgb) {
+    match theme {
+        Theme::Clear | Theme::Light => ((1.0, 1.0, 1.0), (0.196, 0.2, 0.208)),
+        Theme::Dark => ((0.16, 0.16, 0.19), (0.95, 0.95, 0.96)),
     }
 }
 
-fn digital_face(options: DigitalOptions) -> Label {
-    let now = move || digital_text(Local::now().naive_local(), options);
-    let label = text_face(&now());
-    label.set_justify(gtk4::Justification::Center);
-
+/// Run `update` on `widget` every second, until the widget is removed.
+fn every_second<W: IsA<gtk4::Widget>>(widget: &W, update: impl Fn(&W) + 'static) {
     // A weak reference does not keep a removed clock alive.
-    let weak = label.downgrade();
+    let weak = widget.downgrade();
     glib::timeout_add_local(Duration::from_secs(1), move || {
-        // The clock was removed: stop this timer.
-        let Some(label) = weak.upgrade() else {
+        let Some(widget) = weak.upgrade() else {
             return ControlFlow::Break;
         };
-        label.set_text(&now());
+        update(&widget);
         ControlFlow::Continue
     });
+}
 
-    label
+// ---------- Digital: a framed "10:24 AM" ----------
+
+/// The time, and "AM"/"PM" when using 12-hour time.
+fn time_parts(now: NaiveDateTime, hour12: bool) -> (String, String) {
+    if hour12 {
+        (now.format("%I:%M").to_string(), now.format("%p").to_string())
+    } else {
+        (now.format("%H:%M").to_string(), String::new())
+    }
+}
+
+fn digital_face(options: DigitalOptions) -> GtkBox {
+    let face = GtkBox::new(Orientation::Vertical, 6);
+
+    let frame = GtkBox::new(Orientation::Horizontal, 8);
+    frame.add_css_class("digital-frame");
+    frame.set_halign(Align::Center);
+
+    let time = Label::new(None);
+    time.add_css_class("digital-time");
+    let period = Label::new(None);
+    period.add_css_class("digital-period");
+    // Sit the small "AM" on the bottom line of the big digits.
+    period.set_valign(Align::End);
+    period.set_visible(options.hour12);
+
+    frame.append(&time);
+    frame.append(&period);
+    face.append(&frame);
+
+    let date = Label::new(None);
+    date.add_css_class("digital-date");
+    date.set_visible(options.show_date);
+    face.append(&date);
+
+    let update = move |time: &Label, period: &Label, date: &Label| {
+        let now = Local::now().naive_local();
+        let (digits, half) = time_parts(now, options.hour12);
+        time.set_text(&digits);
+        period.set_text(&half);
+        date.set_text(&now.format("%a, %d %b %Y").to_string());
+    };
+    update(&time, &period, &date);
+    every_second(&face, move |_| update(&time, &period, &date));
+
+    face
+}
+
+// ---------- Analog: white dial with 12, 3, 6, 9 ----------
+
+fn drawing(width: i32, height: i32) -> DrawingArea {
+    let area = DrawingArea::new();
+    area.set_content_width(width);
+    area.set_content_height(height);
+    area.set_halign(Align::Center);
+    area.set_valign(Align::Center);
+    every_second(&area, |area| area.queue_draw());
+    area
 }
 
 fn analog_face(appearance: Appearance) -> DrawingArea {
     let diameter = match appearance.size {
-        TextSize::Small => 120,
-        TextSize::Medium => 160,
-        TextSize::Large => 240,
+        TextSize::Small => 130,
+        TextSize::Medium => 180,
+        TextSize::Large => 270,
     };
-    // CSS cannot colour Cairo drawings for us, so choose the ink here.
-    let ink = match appearance.theme {
-        Theme::Light => (0.12, 0.12, 0.18),
-        Theme::Clear | Theme::Dark => (1.0, 1.0, 1.0),
-    };
+    let (paper, ink) = palette(appearance.theme);
 
-    let area = DrawingArea::new();
-    area.set_content_width(diameter);
-    area.set_content_height(diameter);
-    area.set_hexpand(true);
-    area.set_vexpand(true);
-
-    // GTK calls this whenever the area must be painted.
-    area.set_draw_func(move |_, context, width, height| {
-        if let Err(error) = draw_analog(context, f64::from(width), f64::from(height), ink) {
+    let area = drawing(diameter, diameter);
+    area.set_draw_func(move |_, context, width, _| {
+        if let Err(error) = draw_analog(context, f64::from(width), paper, ink) {
             eprintln!("Could not draw the clock: {error}");
         }
     });
-
-    // Ask for a repaint every second.
-    let weak = area.downgrade();
-    glib::timeout_add_local(Duration::from_secs(1), move || {
-        let Some(area) = weak.upgrade() else {
-            return ControlFlow::Break;
-        };
-        area.queue_draw();
-        ControlFlow::Continue
-    });
-
     area
 }
 
@@ -132,36 +146,52 @@ fn hand_angle(turn: f64) -> f64 {
 
 fn draw_analog(
     context: &cairo::Context,
-    width: f64,
-    height: f64,
-    (red, green, blue): (f64, f64, f64),
+    size: f64,
+    paper: Rgb,
+    ink: Rgb,
 ) -> Result<(), cairo::Error> {
-    let (center_x, center_y) = (width / 2.0, height / 2.0);
-    let radius = width.min(height) / 2.0 - 4.0;
-
-    // Dial: a dark disc with a white rim.
-    context.arc(center_x, center_y, radius, 0.0, TAU);
-    // A faint tint of the ink colour fills the dial.
-    context.set_source_rgba(red, green, blue, 0.08);
-    context.fill_preserve()?;
-    context.set_source_rgb(red, green, blue);
-    context.set_line_width(2.0);
-    context.stroke()?;
-
-    // A line from the centre area, `from` and `to` as fractions of the radius.
-    let line = |turn: f64, from: f64, to: f64, thickness: f64| {
+    let center = size / 2.0;
+    let radius = center - 2.0;
+    // The point `distance` (a fraction of the radius) along `turn`.
+    let point = |turn: f64, distance: f64| {
         let angle = hand_angle(turn);
-        let (cos, sin) = (angle.cos(), angle.sin());
-        context.move_to(center_x + cos * radius * from, center_y + sin * radius * from);
-        context.line_to(center_x + cos * radius * to, center_y + sin * radius * to);
-        context.set_line_width(thickness);
-        context.stroke()
+        (
+            center + angle.cos() * radius * distance,
+            center + angle.sin() * radius * distance,
+        )
     };
 
-    context.set_line_cap(cairo::LineCap::Round);
+    // Face with a double rim.
+    context.arc(center, center, radius, 0.0, TAU);
+    context.set_source_rgb(paper.0, paper.1, paper.2);
+    context.fill_preserve()?;
+    context.set_source_rgb(ink.0, ink.1, ink.2);
+    context.set_line_width(radius * 0.025);
+    context.stroke()?;
+    context.arc(center, center, radius * 0.91, 0.0, TAU);
+    context.set_line_width(radius * 0.01);
+    context.stroke()?;
 
-    for hour in 0..12 {
-        line(f64::from(hour) / 12.0, 0.85, 0.95, 2.0)?;
+    // Numbers at the quarters, small marks at the other hours.
+    context.select_font_face("sans-serif", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+    context.set_font_size(radius * 0.17);
+    for hour in 1..=12 {
+        let turn = f64::from(hour) / 12.0;
+        if hour % 3 == 0 {
+            let text = hour.to_string();
+            let extents = context.text_extents(&text)?;
+            let (x, y) = point(turn, 0.73);
+            context.move_to(
+                x - extents.width() / 2.0 - extents.x_bearing(),
+                y - extents.height() / 2.0 - extents.y_bearing(),
+            );
+            context.show_text(&text)?;
+        } else {
+            let (x, y) = point(turn, 0.76);
+            context.new_sub_path();
+            context.arc(x, y, radius * 0.014, 0.0, TAU);
+            context.fill()?;
+        }
     }
 
     let now = Local::now();
@@ -169,10 +199,100 @@ fn draw_analog(
     let minute = f64::from(now.minute()) + second / 60.0;
     let hour = f64::from(now.hour() % 12) + minute / 60.0;
 
-    line(hour / 12.0, 0.0, 0.5, 5.0)?;
-    line(minute / 60.0, 0.0, 0.75, 3.0)?;
-    context.set_source_rgb(0.3, 0.65, 1.0);
-    line(second / 60.0, 0.0, 0.8, 1.5)?;
+    context.set_line_cap(cairo::LineCap::Round);
+    // (how far round, tail, length, thickness)
+    for (turn, tail, length, thickness) in [
+        (hour / 12.0, 0.0, 0.43, 0.045),
+        (minute / 60.0, 0.0, 0.64, 0.032),
+        (second / 60.0, -0.15, 0.70, 0.012),
+    ] {
+        let (from_x, from_y) = point(turn, tail);
+        let (to_x, to_y) = point(turn, length);
+        context.move_to(from_x, from_y);
+        context.line_to(to_x, to_y);
+        context.set_line_width(radius * thickness);
+        context.stroke()?;
+    }
+
+    context.arc(center, center, radius * 0.04, 0.0, TAU);
+    context.fill()
+}
+
+// ---------- Flip: three split cards, hours, minutes, seconds ----------
+
+fn flip_numbers(now: NaiveDateTime, hour12: bool) -> [String; 3] {
+    let hour = if hour12 { "%I" } else { "%H" };
+    [hour, "%M", "%S"].map(|format| now.format(format).to_string())
+}
+
+fn flip_face(options: DigitalOptions, appearance: Appearance) -> DrawingArea {
+    let card: i32 = match appearance.size {
+        TextSize::Small => 80,
+        TextSize::Medium => 120,
+        TextSize::Large => 190,
+    };
+    // Space between cards, in the same proportion as the reference.
+    let spacing = card * 2 / 13;
+    let (paper, ink) = palette(appearance.theme);
+
+    let area = drawing(card * 3 + spacing * 2, card);
+    area.set_draw_func(move |_, context, _, _| {
+        let numbers = flip_numbers(Local::now().naive_local(), options.hour12);
+
+        for (index, number) in (0..).zip(&numbers) {
+            let x = f64::from(index * (card + spacing));
+            if let Err(error) = draw_card(context, x, f64::from(card), number, paper, ink) {
+                eprintln!("Could not draw the clock: {error}");
+            }
+        }
+    });
+    area
+}
+
+/// A rounded square cut in two by a thin, see-through gap.
+fn draw_card(
+    context: &cairo::Context,
+    x: f64,
+    size: f64,
+    number: &str,
+    paper: Rgb,
+    ink: Rgb,
+) -> Result<(), cairo::Error> {
+    let gap = (size * 0.02).max(2.0);
+    let half = (size - gap) / 2.0;
+    let radius = size * 0.115;
+
+    // Draw everything twice, each time clipped to one half.
+    for top in [0.0, half + gap] {
+        context.save()?;
+        context.rectangle(x, top, size, half);
+        context.clip();
+
+        context.new_path();
+        context.arc(x + size - radius, radius, radius, -FRAC_PI_2, 0.0);
+        context.arc(x + size - radius, size - radius, radius, 0.0, FRAC_PI_2);
+        context.arc(x + radius, size - radius, radius, FRAC_PI_2, PI);
+        context.arc(x + radius, radius, radius, PI, PI + FRAC_PI_2);
+        context.close_path();
+        context.set_source_rgb(paper.0, paper.1, paper.2);
+        context.fill()?;
+
+        // Tall, narrow digits: measure "00", then stretch it to fit.
+        context.select_font_face("sans-serif", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+        context.set_font_size(100.0);
+        let reference = context.text_extents("00")?;
+        let digits = context.text_extents(number)?;
+
+        context.translate(x + size / 2.0, size / 2.0);
+        context.scale(size * 0.70 / reference.width(), size * 0.61 / reference.height());
+        context.move_to(
+            -digits.width() / 2.0 - digits.x_bearing(),
+            reference.height() / 2.0,
+        );
+        context.set_source_rgb(ink.0, ink.1, ink.2);
+        context.show_text(number)?;
+        context.restore()?;
+    }
 
     Ok(())
 }
@@ -181,6 +301,12 @@ fn draw_analog(
 mod tests {
     use super::*;
 
+    fn evening() -> NaiveDateTime {
+        chrono::NaiveDate::from_ymd_opt(2027, 1, 1)
+            .and_then(|date| date.and_hms_opt(18, 9, 24))
+            .unwrap()
+    }
+
     #[test]
     fn zero_points_up_and_quarter_points_right() {
         assert!((hand_angle(0.0) + FRAC_PI_2).abs() < 1e-9);
@@ -188,15 +314,13 @@ mod tests {
     }
 
     #[test]
-    fn digital_text_follows_the_options() {
-        let now = chrono::NaiveDate::from_ymd_opt(2027, 1, 1)
-            .and_then(|date| date.and_hms_opt(13, 5, 9))
-            .unwrap();
+    fn digital_shows_am_or_pm_only_in_12_hour_time() {
+        assert_eq!(time_parts(evening(), true), ("06:09".into(), "PM".into()));
+        assert_eq!(time_parts(evening(), false), ("18:09".into(), String::new()));
+    }
 
-        let plain = DigitalOptions::default();
-        assert_eq!(digital_text(now, plain), "13:05:09");
-
-        let both = DigitalOptions { hour12: true, show_date: true };
-        assert_eq!(digital_text(now, both), "01:05:09 PM\nFri, 01 Jan 2027");
+    #[test]
+    fn flip_has_hours_minutes_and_seconds() {
+        assert_eq!(flip_numbers(evening(), false), ["18", "09", "24"]);
     }
 }
