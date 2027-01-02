@@ -21,79 +21,83 @@ Drag a clock with the left button. Right-click it for the menu.
 |---|---|
 | Hyprland | Dragging confirmed |
 | Sway | Dragging, restore, menu and settings tested |
-| Other Wayland compositors with Layer Shell (e.g. KDE Plasma) | Expected to work, untested |
+| KDE (KWin 5.27) | Start, dragging, saving and menu tested; full Plasma session and Plasma 6 untested |
+| Other Wayland compositors with Layer Shell | Expected to work, untested |
 | GNOME on Wayland | Not supported (no Layer Shell) |
 | X11 | Not supported yet |
 
-## Requirements
+## Installation
 
-Rust 1.93 or newer (install with [rustup](https://rustup.rs)) and the GTK4 libraries.
+You need a Wayland desktop with Layer Shell (see the table above) and
+Rust 1.93 or newer.
 
-Arch:
+### 1. Install the libraries and tools
 
-    sudo pacman -S --needed base-devel gtk4 gtk4-layer-shell
+Arch and Arch-based distros:
+
+    sudo pacman -S --needed base-devel git rustup gtk4 gtk4-layer-shell
+    rustup default stable
 
 Fedora:
 
-    sudo dnf install gcc pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel
+    sudo dnf install git gcc pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel
 
-Debian 13+ / Ubuntu 25.04+:
+Debian 13+ and Ubuntu 25.04+:
 
-    sudo apt install build-essential pkg-config libgtk-4-dev libgtk4-layer-shell-dev
+    sudo apt install git curl build-essential pkg-config libgtk-4-dev libgtk4-layer-shell-dev
 
-## Build and run
+On Fedora, Debian and Ubuntu, also install Rust with [rustup](https://rustup.rs),
+then open a new terminal.
 
-Run from the project folder:
+### 2. Download and install
 
-    cargo run --release
+    git clone https://github.com/harshcodespaces/Widgets.git
+    cd Widgets
+    ./install.sh
 
-Quit from the right-click menu. Run the tests with `cargo test`.
+This installs for your user only, without `sudo`. The first build takes a
+few minutes.
 
-## Installation
+### 3. Open it
 
-### Arch Linux /  Linux
+Open **Desktop Widgets** from your app launcher. The clock appears on the
+desktop, behind your windows. Drag it to move it, and right-click it for the
+menu, including **Quit**.
 
-Install the dependencies:
+### Update
 
-```bash
-sudo pacman -S --needed base-devel git rustup gtk4 gtk4-layer-shell
-```
+    cd Widgets
+    git pull
+    ./install.sh
 
-Set Rust stable as the default toolchain:
+Then quit the app and open it again.
 
-```bash
-rustup default stable
-```
+### Uninstall
 
-Clone the repository:
+    ./uninstall.sh
 
-```bash
-git clone https://github.com/harshcodespaces/Widgets.git
-cd Widgets
-```
-
-Run the installer:
-
-```bash
-./install.sh
-```
-
+Your settings are kept.
 
 ### Start at login
 
-On desktops that support standard autostart (such as KDE Plasma):
+KDE Plasma (standard autostart):
 
     ./install.sh --autostart
 
-On Hyprland, add this to `~/.config/hypr/hyprland.lua`:
+Hyprland, in `~/.config/hypr/hyprland.lua`:
 
     hl.on("hyprland.start", function()
-        hl.exec_cmd(os.getenv("HOME") .. "/.local/bin/desktop-widgets")
+        hl.exec_cmd("~/.local/bin/desktop-widgets")
     end)
 
-On Sway, add this to `~/.config/sway/config`:
+Sway, in `~/.config/sway/config`:
 
     exec ~/.local/bin/desktop-widgets
+
+## Development
+
+    cargo run
+    cargo test
 
 ## Configuration
 
