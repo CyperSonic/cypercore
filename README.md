@@ -49,6 +49,52 @@ Run from the project folder:
 
 Quit from the right-click menu. Run the tests with `cargo test`.
 
+## Installation
+
+### Arch Linux /  Linux
+
+Install the dependencies:
+
+```bash
+sudo pacman -S --needed base-devel git rustup gtk4 gtk4-layer-shell
+```
+
+Set Rust stable as the default toolchain:
+
+```bash
+rustup default stable
+```
+
+Clone the repository:
+
+```bash
+git clone https://github.com/harshcodespaces/Widgets.git
+cd Widgets
+```
+
+Run the installer:
+
+```bash
+./install.sh
+```
+
+
+### Start at login
+
+On desktops that support standard autostart (such as KDE Plasma):
+
+    ./install.sh --autostart
+
+On Hyprland, add this to `~/.config/hypr/hyprland.lua`:
+
+    hl.on("hyprland.start", function()
+        hl.exec_cmd(os.getenv("HOME") .. "/.local/bin/desktop-widgets")
+    end)
+
+On Sway, add this to `~/.config/sway/config`:
+
+    exec ~/.local/bin/desktop-widgets
+
 ## Configuration
 
 Settings are saved in `~/.config/desktop-widgets/config.toml`
